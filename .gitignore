@@ -1,0 +1,11 @@
+upstream/
+data/
+*.exe
+*.db
+*.db-wal
+*.db-shm
+*.wal.jsonl
+.env
+.env.*
+.DS_Store
+Thumbs.db
