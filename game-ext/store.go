@@ -180,14 +180,14 @@ func DefaultSKUs() []SKU {
 		// Free default auspicious pet granted to every player
 		{ID: "pet_fortune_toad_free", Name: "招财三足小金蟾（免费伴行）", Category: "pet", Tier: "icebreaker", PriceCents: 0, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/pets/pet_fortune_toad_free.png"},
 		// Icebreaker tier (¥1~¥12)
-		{ID: "vfx_spring_firecracker", Name: "新春招财小爆竹氛围烟火", Category: "vfx", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/vfx/firecracker_barrage_sprites.png"},
-		{ID: "drop_gold_ingot_coins", Name: "金元宝铜钱局内掉落皮肤", Category: "drop_skin", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/vfx/firecracker_barrage_sprites.png"},
-		{ID: "vfx_calligraphy_crit", Name: "朱砂书法暴击跳字皮肤", Category: "vfx", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/ui/hud_core_panel.png"},
-		{ID: "card_spring_gold_bg", Name: "金玉满堂战绩卡高阶底纹", Category: "card_bg", Tier: "icebreaker", PriceCents: 800, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/ui/hud_core_panel.png"},
+		{ID: "vfx_spring_firecracker", Name: "新春招财小爆竹氛围烟火", Category: "vfx", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/props/prop_firecracker_barrel.png"},
+		{ID: "drop_gold_ingot_coins", Name: "金元宝铜钱局内掉落皮肤", Category: "drop_skin", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/shop/drop_gold_ingot_coins.png"},
+		{ID: "vfx_calligraphy_crit", Name: "朱砂书法暴击跳字皮肤", Category: "vfx", Tier: "icebreaker", PriceCents: 600, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/shop/vfx_calligraphy_crit.png"},
+		{ID: "card_spring_gold_bg", Name: "金玉满堂战绩卡高阶底纹", Category: "card_bg", Tier: "icebreaker", PriceCents: 800, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/shop/card_spring_gold_bg.png"},
 		{ID: "box_spring_choice_4", Name: "新春四选一自选霓裳匣（明码非抽卡）", Category: "choice_box", Tier: "icebreaker", PriceCents: 1200, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/shop/bundle_spring_wealth_set.png"},
-		{ID: "pass_ad_free_forever", Name: "永久免广告特权卡", Category: "ad_free", Tier: "icebreaker", PriceCents: 1200, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/shop/bundle_spring_wealth_set.png"},
+		{ID: "pass_ad_free_forever", Name: "永久免广告特权卡", Category: "ad_free", Tier: "icebreaker", PriceCents: 1200, CombatBonus: 0, TrialEligible: false, PreviewArtPath: "/art/shop/pass_ad_free_forever.png"},
 		// Repeat & Bundle tier (¥18~¥68)
-		{ID: "skin_daoist_spring_robe", Name: "灵铳道长·新春锦衣", Category: "skin", Tier: "bundle_item", PriceCents: 2800, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/characters/daoist_gunner_spirit_gun.png"},
+		{ID: "skin_daoist_spring_robe", Name: "灵铳道长·新春锦衣", Category: "skin", Tier: "bundle_item", PriceCents: 2800, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/characters/skin_daoist_spring_robe.png"},
 		{ID: "vfx_bagua_lantern_gun", Name: "红灯笼八卦灵铳特效", Category: "vfx", Tier: "bundle_item", PriceCents: 2200, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/vfx/firecracker_barrage_sprites.png"},
 		{ID: "pet_auspicious_pixiu", Name: "招财纳福小貔貅（0数值灵宠）", Category: "pet", Tier: "bundle_item", PriceCents: 3000, CombatBonus: 0, TrialEligible: true, PreviewArtPath: "/art/pets/pet_auspicious_pixiu.png"},
 		{ID: "theme_red_lantern_hall", Name: "新春红灯笼地宫开黑主题（全队共享）", Category: "theme", Tier: "bundle_item", PriceCents: 1800, CombatBonus: 0, TrialEligible: false, HostShared: true, PreviewArtPath: "/art/ui/dungeon_red_lantern_corridor_bg.png"},
