@@ -774,10 +774,14 @@ func (p *PlatformServer) handleQuickMatch(w http.ResponseWriter, r *http.Request
 		MaxPlayers   int    `json:"max_players"`
 		TemplateCode string `json:"template_code"`
 		ThemeID      string `json:"theme_id"`
+		HeroID       string `json:"hero_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
 		return
+	}
+	if req.HeroID != "" {
+		p.store.SetHero(req.AccountID, req.HeroID)
 	}
 	if p.cfg.BattleServerURL == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "battle_server_url_unconfigured"})
@@ -843,10 +847,14 @@ func (p *PlatformServer) handleJoinTicket(w http.ResponseWriter, r *http.Request
 		AccountID string `json:"account_id"`
 		RoomID    string `json:"room_id"`
 		Role      string `json:"role"`
+		HeroID    string `json:"hero_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
 		return
+	}
+	if req.HeroID != "" {
+		p.store.SetHero(req.AccountID, req.HeroID)
 	}
 	if req.Role == "" {
 		req.Role = "member"

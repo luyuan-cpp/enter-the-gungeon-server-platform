@@ -119,6 +119,7 @@ type Account struct {
 	Platform            string                   `json:"platform"`
 	Coins               int                      `json:"coins"`
 	OwnedSKUs           []string                 `json:"owned_skus"`
+	EquippedHeroID      string                   `json:"equipped_hero_id"`
 	EquippedSkinID      string                   `json:"equipped_skin_id"`
 	EquippedPetID       string                   `json:"equipped_pet_id"`
 	TrialSkinID         string                   `json:"trial_skin_id"`
@@ -443,6 +444,7 @@ func (s *Store) LoginOrCreate(accountID, nickname, platform string) *Account {
 		Nickname:            nickname,
 		Platform:            platform,
 		OwnedSKUs:           []string{"pet_fortune_toad_free"},
+		EquippedHeroID:      "daoist_gunner",
 		EquippedSkinID:      "dao_spring_default",
 		EquippedPetID:       "pet_fortune_toad_free",
 		ActiveJournalVolume: "vol1_lantern_corridor",
@@ -1135,12 +1137,30 @@ func (s *Store) ApplySettlement(accountID string, coins, kills, synergies int) (
 	return cloneAccount(acc), trialReclaimed
 }
 
+func (s *Store) SetHero(accountID, heroID string) {
+	switch heroID {
+	case "daoist_gunner", "coin_ranger", "thunder_master", "jade_archer":
+	default:
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if acc, ok := s.state.Accounts[accountID]; ok {
+		acc.EquippedHeroID = heroID
+		s.saveLocked()
+	}
+}
+
 func (s *Store) SignBattleTicket(accountID, roomID, role string) (string, error) {
 	s.mu.Lock()
 	acc, ok := s.state.Accounts[accountID]
 	s.mu.Unlock()
 	if !ok {
 		return "", errors.New("account_not_found")
+	}
+	hero := acc.EquippedHeroID
+	if hero == "" {
+		hero = "daoist_gunner"
 	}
 	skin := acc.EquippedSkinID
 	if acc.TrialSkinID != "" {
@@ -1155,6 +1175,7 @@ func (s *Store) SignBattleTicket(accountID, roomID, role string) (string, error)
 		"nickname":   acc.Nickname,
 		"room_id":    roomID,
 		"role":       role,
+		"hero_id":    hero,
 		"skin_id":    skin,
 		"pet_id":     pet,
 		"expires_at": time.Now().Add(2 * time.Hour).Unix(),
