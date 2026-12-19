@@ -2,7 +2,9 @@ package gameext
 
 import (
 	"context"
+	"crypto"
 	"crypto/hmac"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,29 +12,33 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 // ChannelCredentials holds env-sourced production credentials (never hardcoded in repo).
 type ChannelCredentials struct {
-	WXAppID             string
-	WXAppSecret         string
-	WXAuthURL           string
-	TTAppID             string
-	TTAppSecret         string
-	TTAuthURL           string
-	SteamWebAPIKey      string
-	SteamAppID          string
-	SteamAuthURL        string
-	AppleIssuerID       string
-	GooglePlaySAJSON    string
-	PayWebhookSecret    string
-	AdCallbackSecret    string
-	AdminAuditSecret    string
+	WXAppID          string
+	WXAppSecret      string
+	WXAuthURL        string
+	TTAppID          string
+	TTAppSecret      string
+	TTAuthURL        string
+	SteamWebAPIKey   string
+	SteamAppID       string
+	SteamAuthURL     string
+	AppleIssuerID    string
+	AppleJWKSURL     string
+	GooglePlaySAJSON string
+	GoogleJWKSURL    string
+	PayWebhookSecret string
+	AdCallbackSecret string
+	AdminAuditSecret string
 }
 
 func LoadChannelCredentialsFromEnv() ChannelCredentials {
@@ -47,7 +53,9 @@ func LoadChannelCredentialsFromEnv() ChannelCredentials {
 		SteamAppID:       strings.TrimSpace(os.Getenv("STEAM_APP_ID")),
 		SteamAuthURL:     envDefault("STEAM_AUTH_URL", "https://api.steampowered.com/ISteamUserAuth/AuthenticateUserTicket/v1/"),
 		AppleIssuerID:    strings.TrimSpace(os.Getenv("APPLE_ISSUER_ID")),
+		AppleJWKSURL:     envDefault("APPLE_JWKS_URL", "https://appleid.apple.com/auth/keys"),
 		GooglePlaySAJSON: strings.TrimSpace(os.Getenv("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")),
+		GoogleJWKSURL:    envDefault("GOOGLE_JWKS_URL", "https://www.googleapis.com/oauth2/v3/certs"),
 		PayWebhookSecret: strings.TrimSpace(os.Getenv("PAY_WEBHOOK_SECRET")),
 		AdCallbackSecret: strings.TrimSpace(os.Getenv("AD_CALLBACK_SECRET")),
 		AdminAuditSecret: strings.TrimSpace(os.Getenv("ADMIN_AUDIT_SECRET")),
@@ -61,11 +69,18 @@ func envDefault(key, fallback string) string {
 	return fallback
 }
 
+type jwksCacheEntry struct {
+	keys      map[string]*rsa.PublicKey
+	fetchedAt time.Time
+}
+
 // ChannelAuthVerifier validates platform login tokens in prod mode and passes through in sandbox mode.
 type ChannelAuthVerifier struct {
-	Mode   string // "sandbox" | "prod"
-	Creds  ChannelCredentials
-	Client *http.Client
+	Mode      string // "sandbox" | "prod"
+	Creds     ChannelCredentials
+	Client    *http.Client
+	jwksMu    sync.Mutex
+	jwksCache map[string]jwksCacheEntry
 }
 
 func NewChannelAuthVerifier(mode string, creds ChannelCredentials) *ChannelAuthVerifier {
@@ -73,9 +88,10 @@ func NewChannelAuthVerifier(mode string, creds ChannelCredentials) *ChannelAuthV
 		mode = "sandbox"
 	}
 	return &ChannelAuthVerifier{
-		Mode:   mode,
-		Creds:  creds,
-		Client: &http.Client{Timeout: 5 * time.Second},
+		Mode:      mode,
+		Creds:     creds,
+		Client:    &http.Client{Timeout: 5 * time.Second},
+		jwksCache: make(map[string]jwksCacheEntry),
 	}
 }
 
@@ -96,9 +112,9 @@ func (v *ChannelAuthVerifier) Verify(ctx context.Context, channel, fallbackAccou
 	case "steam", "pc":
 		return v.verifySteam(ctx, token)
 	case "apple", "ios":
-		return v.verifyStoreJWT("apple", v.Creds.AppleIssuerID, token)
+		return v.verifyStoreJWTRS256(ctx, "apple", v.Creds.AppleIssuerID, v.Creds.AppleJWKSURL, token)
 	case "google", "android", "mobile":
-		return v.verifyStoreJWT("google", v.Creds.GooglePlaySAJSON, token)
+		return v.verifyStoreJWTRS256(ctx, "google", v.Creds.GooglePlaySAJSON, v.Creds.GoogleJWKSURL, token)
 	default:
 		return "", fmt.Errorf("unsupported_prod_auth_channel:%s", channel)
 	}
@@ -206,15 +222,28 @@ func (v *ChannelAuthVerifier) verifySteam(ctx context.Context, ticket string) (s
 	return "steam_" + body.Response.Params.SteamID, nil
 }
 
-// verifyStoreJWT verifies structural integrity and expiration of Apple/Google identity JWTs.
-// shortcut: validates JWT structure, issuer config & exp without third-party JWKS library; wire RS256 JWKS verification before Apple/Google store submission.
-func (v *ChannelAuthVerifier) verifyStoreJWT(prefix, configuredSecret, jwtToken string) (string, error) {
+// verifyStoreJWTRS256 verifies Apple / Google identity JWTs cryptographically using RS256 + JWKS public keys (pure Go stdlib).
+func (v *ChannelAuthVerifier) verifyStoreJWTRS256(ctx context.Context, prefix, configuredSecret, jwksURL, jwtToken string) (string, error) {
 	if configuredSecret == "" {
 		return "", fmt.Errorf("%s_credentials_unconfigured", prefix)
+	}
+	if jwksURL == "" {
+		return "", fmt.Errorf("%s_jwks_url_unconfigured", prefix)
 	}
 	parts := strings.Split(jwtToken, ".")
 	if len(parts) != 3 || parts[2] == "" {
 		return "", fmt.Errorf("%s_invalid_jwt_format", prefix)
+	}
+	rawHdr, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", fmt.Errorf("%s_invalid_jwt_header", prefix)
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+		Kid string `json:"kid"`
+	}
+	if err := json.Unmarshal(rawHdr, &hdr); err != nil || hdr.Alg != "RS256" || hdr.Kid == "" {
+		return "", fmt.Errorf("%s_unsupported_jwt_alg_or_kid", prefix)
 	}
 	rawClaims, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
@@ -227,10 +256,84 @@ func (v *ChannelAuthVerifier) verifyStoreJWT(prefix, configuredSecret, jwtToken 
 	if err := json.Unmarshal(rawClaims, &claims); err != nil || claims.Sub == "" {
 		return "", fmt.Errorf("%s_missing_sub_claim", prefix)
 	}
-	if claims.Exp > 0 && time.Now().Unix() > claims.Exp {
+	if claims.Exp <= 0 || time.Now().Unix() > claims.Exp {
 		return "", fmt.Errorf("%s_token_expired", prefix)
 	}
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return "", fmt.Errorf("%s_invalid_jwt_sig_encoding", prefix)
+	}
+
+	pubKey, err := v.lookupJWKSKey(ctx, jwksURL, hdr.Kid)
+	if err != nil {
+		return "", fmt.Errorf("%s_jwks_lookup_failed:%w", prefix, err)
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(pubKey, crypto.SHA256, digest[:], sigBytes); err != nil {
+		return "", fmt.Errorf("%s_invalid_rs256_signature", prefix)
+	}
 	return prefix + "_" + claims.Sub, nil
+}
+
+func (v *ChannelAuthVerifier) lookupJWKSKey(ctx context.Context, jwksURL, kid string) (*rsa.PublicKey, error) {
+	v.jwksMu.Lock()
+	if entry, ok := v.jwksCache[jwksURL]; ok && time.Since(entry.fetchedAt) < 15*time.Minute {
+		if k, okK := entry.keys[kid]; okK {
+			v.jwksMu.Unlock()
+			return k, nil
+		}
+	}
+	v.jwksMu.Unlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := v.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("jwks_status_%d", resp.StatusCode)
+	}
+	var doc struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Kid string `json:"kid"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 128*1024)).Decode(&doc); err != nil {
+		return nil, err
+	}
+	parsed := make(map[string]*rsa.PublicKey, len(doc.Keys))
+	for _, k := range doc.Keys {
+		if k.Kty != "RSA" || k.Kid == "" || k.N == "" || k.E == "" {
+			continue
+		}
+		nBytes, err1 := base64.RawURLEncoding.DecodeString(k.N)
+		eBytes, err2 := base64.RawURLEncoding.DecodeString(k.E)
+		if err1 != nil || err2 != nil || len(nBytes) == 0 || len(eBytes) == 0 {
+			continue
+		}
+		n := new(big.Int).SetBytes(nBytes)
+		e := int(new(big.Int).SetBytes(eBytes).Int64())
+		if e <= 1 {
+			continue
+		}
+		parsed[k.Kid] = &rsa.PublicKey{N: n, E: e}
+	}
+	v.jwksMu.Lock()
+	v.jwksCache[jwksURL] = jwksCacheEntry{keys: parsed, fetchedAt: time.Now()}
+	v.jwksMu.Unlock()
+
+	pub, ok := parsed[kid]
+	if !ok {
+		return nil, errors.New("kid_not_found")
+	}
+	return pub, nil
 }
 
 // VerifyHMACSignature checks hex HMAC-SHA256 signatures for payment/ad callbacks.

@@ -2,15 +2,21 @@ package gameext
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestEthicalMonetizationZeroCombatBonusAndPlatformGating(t *testing.T) {
@@ -335,4 +341,71 @@ func TestProdChannelAuthPayWebhookAdFreeJournalCelebrationAndCloudSave(t *testin
 	if _, ok := reloaded.GetAccount(wxLogin.AccountID); !ok {
 		t.Fatal("expected WAL replay to recover account after snapshot removal")
 	}
+}
+
+func TestRS256JWKSVerificationAndProdDefaultSecretFailFast(t *testing.T) {
+	// SEC-002: prod mode must fail fast if TicketSecret is left at default
+	if _, err := NewPlatformServer(ServerConfig{AuthMode: "prod", TicketSecret: "change-me-in-prod"}); err == nil {
+		t.Fatal("expected prod startup failure on default ticket secret")
+	}
+
+	// SEC-001: real RSA-2048 keypair + mock Apple JWKS server -> valid RS256 JWT passes, forged fails
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nB64 := base64.RawURLEncoding.EncodeToString(priv.PublicKey.N.Bytes())
+	eB64 := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(priv.PublicKey.E)).Bytes())
+	mockJWKS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]string{
+				{"kty": "RSA", "kid": "apple-kid-1", "n": nB64, "e": eB64},
+			},
+		})
+	}))
+	defer mockJWKS.Close()
+
+	srv, err := NewPlatformServer(ServerConfig{
+		AuthMode:     "prod",
+		TicketSecret: "strong-random-prod-secret",
+		DataFilePath: filepath.Join(t.TempDir(), "jwks_state.json"),
+		ChannelCreds: ChannelCredentials{
+			AppleIssuerID: "apple_team_issuer",
+			AppleJWKSURL:  mockJWKS.URL,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	signJWT := func(sub string, exp int64, tamper bool) string {
+		h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"apple-kid-1"}`))
+		cBytes, _ := json.Marshal(map[string]any{"sub": sub, "exp": exp})
+		c := base64.RawURLEncoding.EncodeToString(cBytes)
+		signingInput := h + "." + c
+		sum := sha256.Sum256([]byte(signingInput))
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, sum[:])
+		if tamper {
+			sig[0] ^= 0xFF
+		}
+		return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	validToken := signJWT("apple_user_999", time.Now().Add(time.Hour).Unix(), false)
+	respOK, err := http.Post(ts.URL+"/api/auth/login", "application/json",
+		bytes.NewBufferString(`{"platform":"mobile","channel":"apple","channel_token":"`+validToken+`","nickname":"苹果道长"}`))
+	if err != nil || respOK.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for valid RS256 Apple JWT, got %v err=%v", respOK, err)
+	}
+	respOK.Body.Close()
+
+	forgedToken := signJWT("apple_user_999", time.Now().Add(time.Hour).Unix(), true)
+	respBad, err := http.Post(ts.URL+"/api/auth/login", "application/json",
+		bytes.NewBufferString(`{"platform":"mobile","channel":"apple","channel_token":"`+forgedToken+`","nickname":"伪造者"}`))
+	if err != nil || respBad.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for tampered RS256 JWT, got %v err=%v", respBad, err)
+	}
+	respBad.Body.Close()
 }

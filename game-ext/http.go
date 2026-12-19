@@ -3,6 +3,7 @@ package gameext
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -90,6 +91,9 @@ func NewPlatformServer(cfg ServerConfig) (*PlatformServer, error) {
 	}
 	if cfg.TicketSecret == "" {
 		cfg.TicketSecret = "change-me-in-prod"
+	}
+	if (strings.EqualFold(cfg.AuthMode, "prod") || strings.EqualFold(cfg.PayMode, "prod")) && cfg.TicketSecret == "change-me-in-prod" {
+		return nil, errors.New("insecure_default_ticket_secret_forbidden_in_prod")
 	}
 	if cfg.RateLimitIPRPS <= 0 {
 		cfg.RateLimitIPRPS = 30
